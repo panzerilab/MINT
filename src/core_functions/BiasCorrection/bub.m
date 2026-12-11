@@ -7,12 +7,12 @@
 
 function bias = bub(C)
 assert(size(C,2) == 1)
+C = round(C);
 N = sum(C);
-m = length(unique(C));
-% calculate BUB entropy estimator
+m = length(C);
 a=BUBfunc(N,m,1,false);
-% compute the bias 
-bias=-bub_bv_func(a,C/N,1);
+p = C(C>0)/N;
+bias = -sum(p.*log2(p)) - sum(a(C+1))/log(2);
 end
 
 %*******************************************************************************************************
