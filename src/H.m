@@ -96,10 +96,15 @@ end
 
 % Effective bin counts (used by bias corrections)
 if ~strcmp(opts.bin_method{1}, 'none')
-    nbinsA = opts.n_bins{1}^DimsA(1);
+    if numel(inputs_1d) >= 3
+        nbinsA = opts.n_bins{1}^size(inputs_1d{3},1);  
+    else
+        nbinsA = opts.n_bins{1}^DimsA(1);              
+    end
 else
     nbinsA = numel(unique(inputs_1d{1}(:)));
 end
+
 if ~strcmp(opts.bin_method{2}, 'none')
     nbinsB = opts.n_bins{2}^DimsB(1);
 else
