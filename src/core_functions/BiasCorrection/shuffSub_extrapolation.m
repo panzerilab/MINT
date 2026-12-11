@@ -100,9 +100,9 @@ if strcmp(func2str(corefunc), 'MI') || strcmp(func2str(corefunc), 'TE')  || strc
                     for outIdx = 1:length(outputs)
                         for t = 1:nTimepoints
                             if npartition(np)==2
-                                shuff2{outIdx}(shuffIdx,t) = shuff2{outIdx}(shuffIdx,t) + shuff_v{outIdx}(1,t);
+                                shuff2{outIdx}(shuffIdx,t) = shuff2{outIdx}(shuffIdx,t) + shuff_v{outIdx}(1,t)/2;
                             elseif npartition(np)==4
-                                shuff4{outIdx}(shuffIdx,t) = shuff4{outIdx}(shuffIdx,t) + shuff_v{outIdx}(1,t);
+                                shuff4{outIdx}(shuffIdx,t) = shuff4{outIdx}(shuffIdx,t) + shuff_v{outIdx}(1,t)/4;
                             end
                         end
                     end
