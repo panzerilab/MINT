@@ -27,6 +27,8 @@ for i = 1:length(outputs)
             new_outputs{i} = 'Icsh(A;B)';
         case 'Icd(A;B)'
             new_outputs{i} = 'Icdsh(A;B)';
+        case 'RSI(A;B)' 
+            new_outputs{i} = 'RSIsh(A;B)'; 
     end
 end
 
