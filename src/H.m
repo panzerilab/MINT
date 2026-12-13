@@ -60,6 +60,8 @@ if length(DimsA) > 2 || length(DimsB) > 2
         inputs{1} = reshape(inputs{1}, [DimsA(1), 1, DimsA(2)]);
         inputs{1} = repmat(inputs{1}, [1, DimsB(2), 1]);
     end
+	DimsA = size(inputs{1});   % refresh after reshape/repmat
+    DimsB = size(inputs{2});
     nTimepoints = DimsA(2);
     opts.timeseries = true;
 else
@@ -80,7 +82,7 @@ inputs_1d = inputs_b;
 if DimsA(1) > 1
     inputs_1d{1} = reduce_dim(inputs_b{1}, 1);             % 1D index of A patterns
     % Keep full A for per-dim marginals / independent models
-    multivarA_reqs = {'Hlin(A)', 'Hind(A)', 'Hind(A|B)', 'Hsh(A)', 'Hsh(A|B)'};     %, 'Chi(A)'};
+        multivarA_reqs = {'Hlin(A)', 'Hind(A)', 'Hind(A|B)', 'Hsh(A)', 'Hsh(A|B)', 'Chi(A)'};
     if any(ismember(reqOutputs, multivarA_reqs))
         inputs_1d{3} = inputs_b{1};                         % stash full A in slot 3 (as used by prob_estimator)
     end
@@ -92,6 +94,23 @@ end
 % Safe size check for trailing dims
 if (numel(DimsA) > 1 || numel(DimsB) > 1) && ~isequal(DimsA(2:end), DimsB(2:end))
     error('H:inconsistentSizes','Inconsistent sizes of A and B');
+end
+
+% Full (multi-dimensional) A. When called from MI, A is already reduced to 1D
+% and the full A is passed in slot 3.
+if numel(inputs_1d) >= 3 && ~isempty(inputs_1d{3})
+    A_full_b = inputs_1d{3};
+else
+    A_full_b = inputs_b{1};
+end
+nDimsA_full = size(A_full_b, 1);
+nbinsA_dim  = zeros(1, nDimsA_full);   % possible values per dimension of A
+for d = 1:nDimsA_full
+    if ~strcmp(opts.bin_method{1}, 'none')
+        nbinsA_dim(d) = opts.n_bins{1};
+    else
+        nbinsA_dim(d) = numel(unique(A_full_b(d, :)));
+    end
 end
 
 % Effective bin counts (used by bias corrections)
@@ -197,7 +216,7 @@ for t = 1:nTimepoints
                 entropies_plugin{i}(1,t) = double(-sum(P_lin_log(:)));
 
                 if strcmp(opts.bias, 'bub')
-                    bias = bub(nTrials * P_A);
+                    bias = bub(bub_counts(P_A, nTrials, nbinsA));
                 elseif strcmp(opts.bias, 'pt')
                     if nTimepoints==1
                         bias = pt(pt_counts(inputs_1d{1}, nbinsA), nbinsA, nTrials);
@@ -220,7 +239,7 @@ for t = 1:nTimepoints
                 entropies_plugin{i}(1,t) = double(-sum(P_lin_log(:)));
 
                 if strcmp(opts.bias, 'bub')
-                    bias = bub(nTrials * P_B);
+                    bias = bub(bub_counts(P_B, nTrials, nbinsB));
                 elseif strcmp(opts.bias, 'pt')
                     if nTimepoints==1
                         bias = pt(pt_counts(inputs_1d{2}, nbinsB), nbinsB, nTrials);
@@ -247,7 +266,7 @@ for t = 1:nTimepoints
                 if strcmp(opts.bias, 'bub')
                     P_A  = prob_dists{t, strcmp(required_distributions, 'P(A)')};
                     pAB  = P_A_given_B .* P_B.';   % joint
-                    bias = bub(nTrials*pAB(:)) - bub(nTrials*P_B(:));
+                    bias = bub(bub_counts(pAB(:), nTrials, nbinsA*nbinsB)) - bub(bub_counts(P_B, nTrials, nbinsB));
                 elseif strcmp(opts.bias, 'pt')
                     bias = 0;
                     if nTimepoints == 1
@@ -281,23 +300,13 @@ for t = 1:nTimepoints
                 if strcmp(opts.bias, 'bub')
                     bias = 0;
                     for r = 1:size(P_lin,1)
-                        pr = P_lin(r, :);
-                        bias = bias + bub(nTrials * pr(:));
+                        bias = bias + bub(bub_counts(P_lin(r,:), nTrials, nbinsA_dim(r)));
                     end
-                elseif strcmp(opts.bias, 'pt')
+				elseif strcmp(opts.bias, 'pt')
                     bias = 0;
-                    if nTimepoints == 1
-                        for r = 1:size(inputs{1},1)
-                            Arow  = inputs_b{1}(r,:);            % 1 x nTrials
-                            nArow = opts.n_bins{1};
-                            bias  = bias + pt(pt_counts(Arow, nArow), nArow, nTrials);
-                        end
-                    else
-                        for r = 1:size(inputs{1},1)
-                            Arow  = squeeze(inputs_b{1}(r,t,:)); % nTrials x 1
-                            nArow = opts.n_bins{1};
-                            bias  = bias + pt(pt_counts(Arow, nArow), nArow, nTrials);
-                        end
+                    for d = 1:nDimsA_full
+                        Arow = row_at(A_full_b, d, t, nTimepoints);
+                        bias = bias + pt(pt_counts(Arow, nbinsA_dim(d)), nbinsA_dim(d), nTrials);
                     end
                 else
                     bias = 0;
@@ -314,25 +323,7 @@ for t = 1:nTimepoints
                 P_lin_log(~isfinite(P_lin_log)) = 0;
                 entropies_plugin{i}(1,t) = double(-sum(P_lin_log(:)));
 
-                if strcmp(opts.bias, 'pt')
-                    bias = 0;
-                    if nTimepoints == 1
-                        uB = unique(inputs_1d{2}); nb = length(uB);
-                        for b_i = 1:nb
-                            A_tmp = inputs_1d{1}(inputs_1d{2} == uB(b_i));
-                            bias  = bias + pt(pt_counts(A_tmp, nbinsA), nbinsA, nTrials);
-                        end
-                    else
-                        uB = unique(inputs_1d{2}(1,t,:)); nb = length(uB);
-                        for b_i = 1:nb
-                            mask = (inputs_1d{2}(1,t,:) == uB(b_i));
-                            A_tmp = inputs_1d{1}(1,t,mask);
-                            bias  = bias + pt(pt_counts(A_tmp, nbinsA), nbinsA, nTrials);
-                        end
-                    end
-                else
-                    bias = 0;
-                end
+                bias = 0;
                 entropies{i}(1,t) = entropies_plugin{i}(1,t) - bias;
 
             case 'Hind(A|B)'
@@ -347,6 +338,21 @@ for t = 1:nTimepoints
                 P_lin_log(~isfinite(P_lin_log)) = 0;
                 entropies_plugin{i}(1,t) = double(-sum(P_lin_log(:)));
                 bias = 0;
+                if strcmp(opts.bias, 'pt')
+                    % Hind(A|B) = sum_b p(b) sum_d H(A_d | B=b): correct each
+                    % per-neuron conditional histogram with its own Nb trials
+                    Bt = row_at(inputs_1d{2}, 1, t, nTimepoints);
+                    uB = unique(Bt);
+                    for b_i = 1:numel(uB)
+                        mask = (Bt == uB(b_i));
+                        Nb   = sum(mask);
+                        for d = 1:nDimsA_full
+                            Arow = row_at(A_full_b, d, t, nTimepoints);
+                            bias = bias + (Nb/nTrials) * ...
+                                pt(pt_counts(Arow(mask), nbinsA_dim(d)), nbinsA_dim(d), Nb);
+                        end
+                    end
+                end
                 entropies{i}(1,t) = entropies_plugin{i}(1,t) - bias;
 
             case 'Chi(A)'
@@ -374,7 +380,7 @@ for t = 1:nTimepoints
                 entropies_plugin{i}(1,t) = double(-sum(P_lin_log(:)));
 
                 if strcmp(opts.bias, 'bub')
-                    bias = bub(nTrials * P_shA);
+                    bias = bub(bub_counts(P_shA, nTrials, nbinsA));
                 elseif strcmp(opts.bias, 'pt')
                         bias = pt(nTrials * P_shA(:), max(nbinsA, numel(P_shA)), nTrials);
                 else
@@ -397,7 +403,7 @@ for t = 1:nTimepoints
                 if strcmp(opts.bias, 'bub')
                     P_shA  = prob_dists{t, strcmp(required_distributions, 'Psh(A)')};
                     PshAB  = P_shA_given_B .* P_B.';  % joint
-                    bias   = bub(nTrials*PshAB(:)) - bub(nTrials*P_B(:));
+                    bias = bub(bub_counts(PshAB(:), nTrials, nbinsA*nbinsB)) - bub(bub_counts(P_B, nTrials, nbinsB));
                 elseif strcmp(opts.bias, 'pt')
                     bias = 0;
                     for b_i = 1:numel(P_B)
@@ -413,7 +419,7 @@ for t = 1:nTimepoints
             case 'Hnsb(A)'
                 qfun = 1; precision = .1;
                 P_A  = prob_dists{t, strcmp(required_distributions, 'P(A)')};
-                nb   = P_A' * nTrials; K = length(nb);
+                nb   = P_A' * nTrials; K = nbinsA;
                 nxa  = nb(nb>0); kxb = ones(size(nxa));
                 [Sb_nsb, ~, ~, ~, ~, S_ml, ~] = find_nsb_entropy(kxb, nxa, K, precision, qfun);
                 entropies_plugin{i}(1,t) = S_ml;
@@ -422,7 +428,7 @@ for t = 1:nTimepoints
             case 'Hnsb(B)'
                 qfun = 1; precision = .1;
                 P_B  = prob_dists{t, strcmp(required_distributions, 'P(B)')};
-                nb   = P_B' * nTrials; K = length(nb);
+                nb   = P_B' * nTrials; K = nbinsB;
                 nxb  = nb(nb>0); kxb = ones(size(nxb));
                 [Sb_nsb, ~, ~, ~, ~, S_ml, ~] = find_nsb_entropy(kxb, nxb, K, precision, qfun);
                 entropies_plugin{i}(1,t) = S_ml;
@@ -431,7 +437,7 @@ for t = 1:nTimepoints
             case 'Hnsb(A,B)'
                 qfun = 1; precision = .1;
                 P_AB = prob_dists{t, strcmp(required_distributions, 'P(A,B)')};
-                nab  = P_AB(:)' * nTrials; K = length(nab);
+                nab  = P_AB(:)' * nTrials; K = nbinsA*nbinsB;
                 nxab = nab(nab>0); kxab = ones(size(nxab));
                 [Sab_nsb, ~, ~, ~, ~, S_ml, ~] = find_nsb_entropy(kxab, nxab, K, precision, qfun);
                 entropies_plugin{i}(1,t) = S_ml;
@@ -452,5 +458,22 @@ function counts = pt_counts(vals, Rtot)
     k = numel(u);
     counts = zeros(max(Rtot, k), 1);
     counts(1:k) = c;
+end
+
+function x = row_at(X, d, t, nT)
+    % dimension d of X at time point t, as nTrials x 1
+    if nT == 1 || ndims(X) == 2
+        x = X(d, :);
+    else
+        x = X(d, t, :);
+    end
+    x = x(:);
+end
+
+function c = bub_counts(p, N, m)
+    % nonzero counts padded with empty bins to m possible bins (column)
+    c = round(N * p(p > 0));
+    c = c(:);
+    c(end+1:m) = 0;
 end
 end
